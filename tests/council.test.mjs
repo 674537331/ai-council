@@ -51,6 +51,10 @@ function fixture(t, respond = undefined) {
     assert.equal(init.headers.get("Authorization"), "Bearer " + KEY);
     assert.equal(init.redirect, "manual");
     assert.equal(init.cache, "no-store");
+    if (body) {
+      assert.equal(Object.hasOwn(body, "max_tokens"), false);
+      assert.equal(Object.hasOwn(body, "max_completion_tokens"), false);
+    }
     if (respond) return respond(url, init, body);
     if (url === BASE + "/models") {
       return Response.json({ data: [{ id: MODEL }, { id: "other-model" }, { id: MODEL }] });
@@ -113,7 +117,6 @@ test("lists models without a configured Gemini alias and makes one bounded conne
   const connection = await call("council_test_connection");
   assert.equal(connection.data.connected, true);
   assert.equal(connection.data.model, MODEL);
-  assert.equal(requests[1].body.max_tokens, 128);
   assert.match(requests[1].body.messages[0].content, /^Reply with/);
   assert.equal(requests.length, 2);
 });
@@ -145,7 +148,6 @@ test("runs two quick rounds by default and stores no review text", async (t) => 
   assert.equal(second.data.round, 2);
   assert.equal(second.data.next_token, null);
   assert.equal(requests.length, 2);
-  assert.ok(requests.every(({ body }) => body.max_tokens === 2048));
   assert.equal(db.prepare("SELECT count(*) AS n FROM council_continuation").get().n, 0);
 });
 
@@ -163,7 +165,6 @@ test("supports three deep rounds and refuses a fourth or a replay", async (t) =>
   const third = await call("council_review", continuation(second.next_token, second.gemini_response));
   assert.equal(third.data.round, 3);
   assert.equal(third.data.next_token, null);
-  assert.ok(requests.every(({ body }) => body.max_tokens === 3072));
   assert.equal(requests.length, 3);
 });
 
@@ -261,11 +262,22 @@ test("never echoes the key from a model response or sends it as review text", as
 });
 
 
-test("distinguishes an exhausted budget when upstream returns only reasoning", async (t) => {
+test("reports the upstream output limit when it returns only reasoning", async (t) => {
   const { call, requests } = fixture(t, () => Response.json({
     choices: [{ message: { content: null, reasoning_content: KEY }, finish_reason: "length" }],
   }));
   const reply = await call("council_review", DATA);
   assert.equal(reply.data.error, "output_budget_exhausted");
+  assert.equal(requests.length, 1);
+});
+
+test("returns the full visible review text from the configured model", async (t) => {
+  const longReply = "审核通过。".repeat(420);
+  const { call, requests } = fixture(t, () => Response.json({
+    choices: [{ message: { content: longReply }, finish_reason: "stop" }],
+  }));
+  const reply = await call("council_review", { ...DATA, rounds: 1 });
+  assert.equal(reply.data.gemini_response, longReply);
+  assert.equal(reply.data.truncated, false);
   assert.equal(requests.length, 1);
 });

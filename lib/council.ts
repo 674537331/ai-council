@@ -6,22 +6,18 @@ export type CouncilEnv = NewApiSecrets & { DB?: D1Database };
 export const COUNCIL_MODES = {
   quick: {
     title: "快速审核",
-    maxTokens: 2048,
     prompt: "聚焦会影响结论的错误和遗漏。给出最重要的修正和依据；后续轮只核对改动及残留问题。",
   },
   deep: {
     title: "深度互审",
-    maxTokens: 3072,
     prompt: "独立核对关键事实、假设、推导和可行性。找出反例、边界条件和容易忽略的取舍。按影响排序，指出应修改什么、为何、哪些仍待验证。后续轮具体回应 ChatGPT 的修订和质疑。",
   },
   independent: {
     title: "独立作答",
-    maxTokens: 2048,
     prompt: "只根据用户提供的问题独立作答。说明你的答案、关键依据和不确定点。ChatGPT 将独立写出自己的答案，再对照两份结果。",
   },
   discussion: {
     title: "自由讨论",
-    maxTokens: 2560,
     prompt: "与 ChatGPT 就同一问题交换观点。提出值得讨论的不同角度，回应对方的论点，并指出可达成的共识、未解决的分歧和具体下一步。",
   },
 } as const;
@@ -160,7 +156,7 @@ export async function review(args: Args, env: CouncilEnv, ctx: ToolContext) {
   const response = await complete(config, [
     { role: "system", content: SYSTEM_INSTRUCTION + "\n模式：" + mode.title + "。本轮 " + round.round + "/" + round.total + "。\n" + mode.prompt },
     { role: "user", content: JSON.stringify(payload) },
-  ], mode.maxTokens, REVIEW_TIMEOUT_MS, ctx.signal, ctx.fetcher);
+  ], REVIEW_TIMEOUT_MS, ctx.signal, ctx.fetcher);
 
   const nextToken = await nextContinuation(db, round, ctx.owner);
   return {
@@ -181,7 +177,7 @@ export async function testConnection(args: Args, env: CouncilEnv, ctx: ToolConte
   await reserveCall(database(env));
   const started = Date.now();
   const response = await complete(
-    config, [{ role: "user", content: "Reply with the single word OK." }], 128, 15_000, ctx.signal, ctx.fetcher,
+    config, [{ role: "user", content: "Reply with the single word OK." }], 15_000, ctx.signal, ctx.fetcher,
   );
   return { connected: true, model: config.model, latency_ms: Date.now() - started, usage: response.usage };
 }

@@ -128,7 +128,7 @@ async function callNewApi(
       void response.body?.cancel().catch(() => {});
       throw upstreamHttpError(response.status);
     }
-    return await readJson(response, route === "/models" ? 512 * 1024 : 64 * 1024);
+    return await readJson(response, 512 * 1024);
   } catch (error) {
     if (error instanceof CouncilError) throw error;
     if (signal.aborted) throw new CouncilError("cancelled", "本次请求已取消。");
@@ -162,7 +162,6 @@ type Message = { role: "system" | "user"; content: string };
 export async function complete(
   config: NewApiConfig,
   messages: Message[],
-  maxTokens: number,
   timeoutMs: number,
   signal: AbortSignal,
   fetcher: typeof fetch,
@@ -171,7 +170,6 @@ export async function complete(
     model: config.model,
     messages,
     stream: false,
-    max_tokens: maxTokens,
   };
   const reply = object(await callNewApi(config, "/chat/completions", payload, timeoutMs, signal, fetcher));
   const choice = Array.isArray(reply?.choices) ? object(reply.choices[0]) : null;
@@ -181,19 +179,16 @@ export async function complete(
   }
   if (typeof message?.content !== "string" || !message.content.trim()) {
     if (choice?.finish_reason === "length") {
-      throw new CouncilError("output_budget_exhausted", "Gemini 用完了本轮的 Token 额度，尚未生成可展示的正文。");
+      throw new CouncilError("output_budget_exhausted", "NewAPI 或 Gemini 的通道触发了输出长度限制，本轮没有返回可展示的正文。");
     }
     throw new CouncilError("empty_model_response", "Gemini 没有返回可展示的文本。请检查模型路线或改用响应较快的 Gemini 模型。");
   }
   const usage = object(reply?.usage);
   const used = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
   const text = message.content.trim().split(config.key).join("[已隐藏]");
-  const limit = 5_000;
-  const wasClipped = byteLength(text) > limit;
-  const clipped = wasClipped ? new TextDecoder().decode(encoder.encode(text).slice(0, limit)).replace(/\uFFFD$/, "") : text;
   return {
-    text: clipped,
-    truncated: wasClipped || choice?.finish_reason === "length",
+    text,
+    truncated: choice?.finish_reason === "length",
     usage: {
       input_tokens: used(usage?.prompt_tokens),
       output_tokens: used(usage?.completion_tokens),
