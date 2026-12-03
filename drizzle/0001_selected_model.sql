@@ -1,0 +1,1 @@
+ALTER TABLE `council_continuation` ADD `model` text;

@@ -2,12 +2,14 @@ export type NewApiSecrets = {
   NEWAPI_BASE_URL?: string;
   NEWAPI_API_KEY?: string;
   GEMINI_MODEL?: string;
+  COUNCIL_OPTIONS?: string;
 };
 
 export type NewApiConfig = {
   base: string;
   key: string;
   model?: string;
+  temperature?: number;
 };
 
 export class CouncilError extends Error {
@@ -142,8 +144,8 @@ async function callNewApi(
   }
 }
 
-export async function getModels(config: NewApiConfig, signal: AbortSignal, fetcher: typeof fetch) {
-  const reply = object(await callNewApi(config, "/models", null, 10_000, signal, fetcher));
+export async function getModels(config: NewApiConfig, timeoutMs: number, signal: AbortSignal, fetcher: typeof fetch) {
+  const reply = object(await callNewApi(config, "/models", null, timeoutMs, signal, fetcher));
   if (!Array.isArray(reply?.data)) {
     throw new CouncilError("invalid_upstream_response", "NewAPI 的模型列表格式无效。");
   }
@@ -170,6 +172,7 @@ export async function complete(
     model: config.model,
     messages,
     stream: false,
+    ...(config.temperature === undefined ? {} : { temperature: config.temperature }),
   };
   const reply = object(await callNewApi(config, "/chat/completions", payload, timeoutMs, signal, fetcher));
   const choice = Array.isArray(reply?.choices) ? object(reply.choices[0]) : null;

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 import { handleMcp } from "../lib/council-mcp.ts";
 
-const SQL = readFileSync(new URL("../drizzle/0000_council_limits.sql", import.meta.url), "utf8");
+const migrations = new URL("../drizzle/", import.meta.url);
+const SQL = readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort()
+  .map((name) => readFileSync(new URL(name, migrations), "utf8")).join("\n");
 const KEY = "test-only-gemini-secret";
 const BASE = "https://gateway.example.test/v1";
 const MODEL = "gemini-test-model";
@@ -90,14 +93,21 @@ function continuation(token, previous) {
   return { ...DATA, chatgpt_position: "加入边界条件", previous_gemini: previous, next_token: token };
 }
 
-test("discovers all three tools and negotiates a supported older client", async (t) => {
+test("discovers the tools and UI resource and negotiates a supported older client", async (t) => {
   const { rpc, requests } = fixture(t);
   const version = await rpc("server/discover");
-  assert.deepEqual(version.result, { supportedVersions: ["2026-07-28"], capabilities: { tools: {} } });
+  assert.deepEqual(version.result, { supportedVersions: ["2026-07-28"], capabilities: { tools: {}, resources: {} } });
   const listed = await rpc("tools/list");
   assert.deepEqual(listed.result.tools.map((tool) => tool.name), [
-    "council_test_connection", "council_list_models", "council_review",
+    "council_test_connection", "council_list_models", "council_gemini_review", "council_review",
   ]);
+  const tool = listed.result.tools.find(({ name }) => name === "council_gemini_review");
+  const uri = tool._meta.ui.resourceUri;
+  const { result: { resources } } = await rpc("resources/list");
+  assert.equal(resources[0].uri, uri);
+  const { result: { contents } } = await rpc("resources/read", { uri });
+  assert.equal(contents[0].mimeType, "text/html;profile=mcp-app");
+  assert.ok(tool.outputSchema.required.includes("gemini_response"));
   const initialize = await rpc("initialize", { protocolVersion: "2025-06-18" });
   assert.equal(initialize.result.protocolVersion, "2025-06-18");
   assert.match(initialize.result.instructions, /native ChatGPT/);
@@ -141,7 +151,8 @@ test("runs two quick rounds by default and stores no review text", async (t) => 
   assert.equal(first.data.total_rounds, 2);
   assert.equal(first.data.usage.output_tokens, 21);
   const row = db.prepare("SELECT * FROM council_continuation").get();
-  assert.deepEqual(Object.keys(row).sort(), ["expires", "mode", "owner", "round", "token", "total"]);
+  assert.deepEqual(Object.keys(row).sort(), ["expires", "mode", "model", "owner", "round", "token", "total"]);
+  assert.equal(row.model, MODEL);
   assert.equal(JSON.stringify(row).includes(DATA.question), false);
   assert.equal(JSON.stringify(row).includes(first.data.gemini_response), false);
   const second = await call("council_review", continuation(first.data.next_token, first.data.gemini_response));
@@ -280,4 +291,94 @@ test("returns the full visible review text from the configured model", async (t)
   assert.equal(reply.data.gemini_response, longReply);
   assert.equal(reply.data.truncated, false);
   assert.equal(requests.length, 1);
+});
+
+test("returns a standalone Gemini reply once, with the original visible text and UI data", async (t) => {
+  const { rpc, requests, db } = fixture(t);
+  const reply = await rpc("tools/call", {
+    name: "council_gemini_review", arguments: { question: DATA.question, draft: DATA.chatgpt_position },
+  });
+  const result = JSON.parse(reply.result.content[0].text);
+  assert.deepEqual(reply.result.structuredContent, result);
+  assert.equal(result.gemini_response, "用边界条件补充验证");
+  assert.equal(result.model, MODEL);
+  assert.equal(Object.hasOwn(result, "next_token"), false);
+  assert.deepEqual(JSON.parse(requests[0].body.messages[1].content), {
+    question: DATA.question, draft: DATA.chatgpt_position,
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM council_continuation").get().n, 0);
+});
+
+test("passes through configured models and parameters, and pins the first model across rounds", async (t) => {
+  const alternate = "review-fast";
+  const { env, call, requests } = fixture(t, (url) => url.endsWith("/models")
+    ? Response.json({ data: [{ id: MODEL }, { id: alternate }] })
+    : Response.json({ choices: [{ message: { content: "审核完成" }, finish_reason: "stop" }] }));
+  env.COUNCIL_OPTIONS = JSON.stringify({ models: [alternate], default_mode: "deep", default_rounds: 3, temperature: 0 });
+  const listing = await call("council_list_models", { gemini_only: true });
+  assert.deepEqual(listing.data.configured_models, [{ id: MODEL, available: true }, { id: alternate, available: true }]);
+  assert.ok(listing.data.models.includes(alternate));
+  assert.equal((await call("council_test_connection", { model: alternate })).data.model, alternate);
+  assert.equal((await call("council_gemini_review", { question: DATA.question, model: "unconfigured" })).data.error, "invalid_arguments");
+  const direct = await call("council_gemini_review", { question: DATA.question, model: alternate });
+  assert.equal(direct.data.model, alternate);
+  assert.deepEqual(JSON.parse(requests[2].body.messages[1].content), { question: DATA.question });
+  const first = await call("council_review", { ...DATA, model: alternate });
+  assert.equal(first.data.mode, "deep");
+  assert.equal(first.data.total_rounds, 3);
+  const next = continuation(first.data.next_token, first.data.gemini_response);
+  assert.equal((await call("council_review", { ...next, model: MODEL })).data.error, "invalid_arguments");
+  const second = await call("council_review", next);
+  assert.equal(second.data.model, alternate);
+  assert.equal(second.data.round, 2);
+  assert.ok(requests.slice(1).every(({ body }) => body.model === alternate && body.temperature === 0));
+});
+
+test("applies custom call limits and preserves blind default independent mode", async (t) => {
+  const { env, call, requests } = fixture(t);
+  env.COUNCIL_OPTIONS = JSON.stringify({ default_mode: "independent", default_rounds: 3, rate_limit_per_minute: 1 });
+  const result = await call("council_review", DATA);
+  assert.equal(result.data.total_rounds, 1);
+  assert.equal(result.data.next_token, null);
+  assert.deepEqual(JSON.parse(requests[0].body.messages[1].content), { question: DATA.question });
+  assert.equal((await call("council_gemini_review", { question: DATA.question })).data.error, "council_rate_limit");
+  assert.equal(requests.length, 1);
+});
+
+test("resumes a pre-upgrade continuation and rejects invalid Site options before calling upstream", async (t) => {
+  const { env, call, requests, db } = fixture(t);
+  const token = crypto.randomUUID();
+  db.prepare("INSERT INTO council_continuation (token, owner, mode, round, total, expires) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(token, "current-account", "quick", 2, 2, Date.now() + 60000);
+  env.COUNCIL_OPTIONS = JSON.stringify({ models: [KEY] });
+  const invalid = await call("council_list_models");
+  assert.equal(invalid.data.error, "invalid_configuration");
+  assert.equal(requests.length, 0);
+  delete env.COUNCIL_OPTIONS;
+  assert.equal((await call("council_review", continuation(token, "旧轮次意见"))).data.model, MODEL);
+});
+
+test("renders the UI result as text when a host sends the tool reply", async (t) => {
+  const { rpc } = fixture(t);
+  const uri = "ui://ai-council/gemini-review.html";
+  const { result } = await rpc("resources/read", { uri });
+  const script = result.contents[0].text.match(/<script>([\s\S]+)<\/script>/)[1];
+  const elements = { answer: {}, model: {}, notice: {} };
+  const events = new Map();
+  const messages = [];
+  const parent = { postMessage: (message) => messages.push(message) };
+  const window = { parent, addEventListener: (name, listener) => events.set(name, listener) };
+  const document = { getElementById: (id) => elements[id], body: { getBoundingClientRect: () => ({ height: 130 }) } };
+  class ResizeObserver { observe() {} }
+  runInNewContext(script, { window, document, ResizeObserver });
+  assert.equal(messages[0].method, "ui/initialize");
+  const deliver = (data) => events.get("message")({ source: parent, data: { jsonrpc: "2.0", ...data } });
+  deliver({ id: messages[0].id, result: {} });
+  assert.equal(messages[1].method, "ui/notifications/initialized");
+  const text = "<b>原标题</b>\n直接显示";
+  deliver({ method: "ui/notifications/tool-result", params: { structuredContent: { model: MODEL, gemini_response: text, truncated: true } } });
+  assert.equal(elements.answer.textContent, text);
+  assert.equal(elements.model.textContent, MODEL);
+  assert.equal(elements.notice.hidden, false);
 });
