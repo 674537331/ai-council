@@ -26,8 +26,8 @@ AI Council 是一个部署在 ChatGPT Sites 的 MCP 工具。你可以在 ChatGP
 
 | Secret | 填写内容 |
 | --- | --- |
-| `NEWAPI_BASE_URL` | 自己的 NewAPI HTTPS 地址。填写站点根地址或以 `/v1` 结尾的 API 基址。 |
-| `NEWAPI_API_KEY` | 自己的 NewAPI 令牌原文。 |
+| `NEWAPI_BASE_URL` | 自己的 NewAPI HTTPS 地址。填写站点根地址或以 `/v1` 结尾的 API 基址，省略 `/chat/completions` 或 `/models` 等具体接口路径。 |
+| `NEWAPI_API_KEY` | 自己的 NewAPI 令牌本身，无需 `Bearer` 前缀。 |
 | `GEMINI_MODEL` | 令牌所属分组中可用的完整 Gemini 模型 ID。 |
 
 令牌直接填写到 Sites 的 Secrets。可先只填地址和令牌，发布后在 ChatGPT 中请 AI Council 查询模型，再补填模型 ID。模型别名由 NewAPI 的渠道配置决定。每位部署者使用自己的令牌和额度。
@@ -47,6 +47,8 @@ AI Council 是一个部署在 ChatGPT Sites 的 MCP 工具。你可以在 ChatGP
 
 模型查询会同时标出已配置的模型和它们在 NewAPI 列表中的可用状态。单独复审、互审和连接测试都可以用完整 ID 指定已配置的模型。一次互审沿用首轮选择的模型。
 
+只想增加可选模型时，JSON 可以写成 `{"models":["gemini-fast","gemini-deep"]}`，把示例替换成自己的完整模型 ID。
+
 ## 在 ChatGPT 中使用
 
 - `@AI Council 测试 Gemini 连接`
@@ -55,7 +57,7 @@ AI Council 是一个部署在 ChatGPT Sites 的 MCP 工具。你可以在 ChatGP
 - `@AI Council 用模型 [完整模型 ID] 独立复审这段内容，只显示 Gemini 的结论`
 - `@AI Council 深度互审两轮，展示逐轮意见和最终结论`
 
-单独复审返回 Gemini 的可见原文及模型 ID。支持 MCP Apps 的客户端可以在对话中显示结果卡片。互审由 ChatGPT 汇总，工具出错时报告已完成轮次。
+单独复审返回 Gemini 的可见原文及模型 ID。支持 MCP Apps 的客户端可以在对话中显示结果卡片。互审使用当前对话的 ChatGPT 模型，工具出错时报告已完成轮次。
 
 ## 请求和数据
 

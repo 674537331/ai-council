@@ -57,22 +57,24 @@ textarea[readonly] { font-family: ui-monospace, monospace; font-size: .88rem; }
 <p>在 Sites 里保存 NewAPI 地址、令牌和默认模型，再用下方表单生成可选参数。</p>
 <section aria-labelledby="connect">
   <h2 id="connect">连接 NewAPI</h2>
-  <p>打开自己的 AI Council 项目，在「更多操作 → 设置 → Secrets」中添加以下字段。</p>
+  <p>打开自己的 AI Council 项目，在「更多操作 → 设置 → Secrets」中添加完整连接所需的三个字段。</p>
   <a class="button" href="https://chatgpt.com/sites">打开我的 Sites</a>
   <dl>
     <dt><code>NEWAPI_BASE_URL</code></dt>
-    <dd>填写自己的 HTTPS 接口基址，例如 <code>https://newapi.example.com/v1</code>。</dd>
+    <dd>填写 HTTPS 站点根地址或以 <code>/v1</code> 结尾的接口基址，例如 <code>https://newapi.example.com/v1</code>。请省略 <code>/chat/completions</code> 或 <code>/models</code> 等具体接口路径。</dd>
     <dt><code>NEWAPI_API_KEY</code></dt>
-    <dd>将 NewAPI 令牌直接粘贴到 Sites 的 Secrets。这里的向导无需令牌。</dd>
+    <dd>把 NewAPI 令牌本身粘贴到 Sites 的 Secrets，无需 <code>Bearer</code> 前缀。向导无需令牌。</dd>
     <dt><code>GEMINI_MODEL</code></dt>
-    <dd>填写 NewAPI 列表中默认使用的完整 Gemini 模型 ID。</dd>
+    <dd>从这个令牌的可用模型列表复制 Gemini 的完整模型 ID，作为默认模型。</dd>
   </dl>
   <p>还不知道模型 ID 时，可以先保存地址和令牌并发布。在 ChatGPT 中输入 <code>@AI Council 列出可用的 Gemini 模型</code>，选好后回到设置填写默认模型。</p>
   <p>保存并发布后，输入 <code>@AI Council 测试 Gemini 连接</code>。</p>
+  <p>互审中的 ChatGPT 使用当前对话的模型。</p>
 </section>
 <section aria-labelledby="options-heading">
   <h2 id="options-heading">多模型和审核参数</h2>
   <p>编辑下方选项，把生成的 JSON 保存为额外的 Secret <code>COUNCIL_OPTIONS</code>，然后发布。</p>
+  <p>在对话中选择其他模型时，可以说 <code>@AI Council 用模型 [完整模型 ID] 复审上一条，只展示 Gemini 原文</code>。</p>
   <form id="options">
     <div class="fields">
       <div class="full">
